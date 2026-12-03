@@ -59,7 +59,7 @@ ENVIRONMENTS = {
 project_name = "defivelo"
 project_name_verbose = "Intranet Défi Vélo"
 
-PRODUCTION_DB_NAME = "intranetdefiveloch001"
+PRODUCTION_DB_NAME = "intranetdefiveloch003"
 
 
 def remote(task_func):
@@ -257,11 +257,11 @@ class CustomConnection(Connection):
 
         return outfile
 
-    def drop_and_recreate_db(
-        self, production_db_name: str = PRODUCTION_DB_NAME, **kwargs
-    ):
+    def empty_db(self, production_db_name: str = PRODUCTION_DB_NAME, **kwargs):
         """
-        Drop and recreate an empty DB for this environment
+        Drop every table and sequence of this environment's DB.
+        The DB itself stays: the DB user isn't allowed to create databases.
+        Extensions stay too: they belong to postgres.
         """
         db_creds = self.db_creds()
         try:
@@ -274,14 +274,19 @@ class CustomConnection(Connection):
 
         if db_creds["NAME"] == production_db_name:
             raise Exit("This is the production DB, abort.")
-        self.run(
-            f"dropdb -h '{db_creds['HOST']}' -U '{db_creds['USER']}' '{db_creds['NAME']}'",
-            env={"PGPASSWORD": db_creds["PASSWORD"].replace("$", "\$")},
+        psql = (
+            f"psql -h '{db_creds['HOST']}' -U '{db_creds['USER']}' '{db_creds['NAME']}'"
         )
-        self.run(
-            f"createdb -h '{db_creds['HOST']}' -U '{db_creds['USER']}' '{db_creds['NAME']}'",
-            env={"PGPASSWORD": db_creds["PASSWORD"].replace("$", "\$")},
-        )
+        for list_drops in (
+            "select format('DROP TABLE IF EXISTS %I CASCADE;', tablename) from pg_tables"
+            " where schemaname = current_schema() and tableowner = current_user",
+            "select format('DROP SEQUENCE IF EXISTS %I CASCADE;', sequencename) from pg_sequences"
+            " where schemaname = current_schema() and sequenceowner = current_user",
+        ):
+            self.run(
+                f'{psql} -At -c "{list_drops}" | {psql} -q -v ON_ERROR_STOP=1',
+                env={"PGPASSWORD": db_creds["PASSWORD"].replace("$", r"\$")},
+            )
 
     def restore_dump(self, db_dump_gz):
         """
@@ -290,8 +295,9 @@ class CustomConnection(Connection):
         db_creds = self.db_creds()
         cmd = (
             f"gunzip -c {db_dump_gz} "
-            f"| sed -E '/\\\\unrestrict/d' "
-            f"| psql -h '{db_creds['HOST']}' -U '{db_creds['USER']}' '{db_creds['NAME']}'",
+            # The extensions belong to postgres, so commenting on them fails
+            f"| sed -E -e '/\\\\unrestrict/d' -e '/^COMMENT ON EXTENSION/d' "
+            f"| psql -v ON_ERROR_STOP=1 -h '{db_creds['HOST']}' -U '{db_creds['USER']}' '{db_creds['NAME']}'",
         )
         self.run(cmd, env={"PGPASSWORD": db_creds["PASSWORD"].replace("$", r"\$")})
 
@@ -447,7 +453,7 @@ def reset_db_from_prod(c):
                 ]
             )
             # OK. Now we have a prod backup on the staging environment. Proceed to restoring it
-            conn.drop_and_recreate_db(confirm_that_this_is_really_what_I_want=True)
+            conn.empty_db(confirm_that_this_is_really_what_I_want=True)
             # Restore the dump there
             conn.restore_dump(prod_dump_path)
             # Now remove the dump from the remote path too
