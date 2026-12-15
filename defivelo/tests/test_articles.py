@@ -14,12 +14,23 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import json
+from importlib.metadata import version
+
+from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from bs4 import BeautifulSoup
+
 from apps.article.models import Article
-from defivelo.tests.utils import AuthClient, CoordinatorAuthClient, PowerUserAuthClient
+from defivelo.tests.utils import (
+    AuthClient,
+    CoordinatorAuthClient,
+    PowerUserAuthClient,
+    SuperUserAuthClient,
+)
 
 
 class OneArticle(object):
@@ -91,3 +102,51 @@ class PowerUserTest(OneArticle, TestCase):
             {"title": "New article", "body": "New body", "published": False},
         )
         self.assertEqual(response.status_code, 302, "Article creation")
+
+    def test_body_uses_the_bundled_tinymce(self):
+        cache_suffix = f"?v={version('django-tinymce')}"
+        response = self.client.get(
+            reverse("article-update", kwargs={"pk": self.article.pk})
+        )
+
+        soup = BeautifulSoup(response.content, "html.parser")
+        self.assertTrue(
+            soup.find("script", src=f"/static/tinymce/tinymce.min.js{cache_suffix}")
+        )
+        self.assertTrue(finders.find("tinymce/tinymce.min.js"))
+        config = json.loads(
+            soup.find("textarea", attrs={"name": "body"})["data-mce-conf"]
+        )
+        self.assertEqual(config["license_key"], "gpl")
+        self.assertEqual(config["cache_suffix"], cache_suffix)
+        for plugin in config["plugins"].split(","):
+            self.assertTrue(finders.find(f"tinymce/plugins/{plugin}"), plugin)
+        self.assertIn("blocks", config["toolbar"].split())
+
+
+class AdminTest(OneArticle, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.client = SuperUserAuthClient()
+        self.client.user.is_staff = True
+        self.client.user.save()
+
+    def test_article_without_tags_can_be_saved(self):
+        response = self.client.post(
+            reverse("admin:article_article_change", args=[self.article.pk]),
+            {
+                "title": "Edited",
+                "slug": self.article.slug,
+                "summary": "",
+                "modified_0": "2026-10-05",
+                "modified_1": "12:00:00",
+                "published": "on",
+                "body": "<p>Edited body</p>",
+                "tags": "",
+            },
+        )
+
+        self.assertRedirects(response, reverse("admin:article_article_changelist"))
+        self.article.refresh_from_db()
+        self.assertEqual(self.article.title, "Edited")
+        self.assertEqual(list(self.article.tags.all()), [])
