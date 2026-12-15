@@ -38,6 +38,8 @@ from ..models.qualification import MonitorNumberEnum, num2words
 
 
 class QualificationFormQuick(forms.ModelForm):
+    template_name = "django/forms/table.html"
+
     class Meta:
         model = Qualification
         widgets = {
@@ -178,6 +180,18 @@ class QualificationForm(forms.ModelForm):
         return actor
 
     def clean(self):
+        # Timesheets of removed staff are only deleted on save()
+        self.removed_staff = set()
+        if self.instance.pk:
+            previous = {
+                "leader": self.instance.leader,
+                "helpers": self.instance.helpers.all(),
+                "actor": self.instance.actor,
+            }
+            self.removed_staff = self.editable_staff(previous) - self.editable_staff(
+                self.cleaned_data
+            )
+
         # Check that there are <= helmets or bikes than participants
         n_participants = self.cleaned_data.get("n_participants")
         if not n_participants:
@@ -193,26 +207,32 @@ class QualificationForm(forms.ModelForm):
                 _("Il y a trop de casques prévus !"), code="too-many-helmets"
             )
 
-        if self.instance.pk:
-            removed_helpers = {user.pk for user in self.instance.helpers.all()} - {
-                user.pk for user in self.cleaned_data.get("helpers", [])
-            }
-            if removed_helpers:
-                Timesheet.objects.filter(
-                    user__in=removed_helpers, date=self.instance.session.day
-                ).delete()
-
-            if self.instance.leader != self.cleaned_data.get("leader"):
-                Timesheet.objects.filter(
-                    user=self.instance.leader, date=self.instance.session.day
-                ).delete()
-
-            if self.instance.actor != self.cleaned_data.get("actor"):
-                Timesheet.objects.filter(
-                    user=self.instance.actor, date=self.instance.session.day
-                ).delete()
-
         return self.cleaned_data
+
+    def editable_staff(self, values):
+        """
+        pks of the staff in `values`, limited to the staff fields of this form:
+        a coordinator's form has none, so it never removes anyone.
+        """
+        staff = set()
+        for field in ("leader", "actor"):
+            if field in self.fields and values.get(field):
+                staff.add(values[field].pk)
+        if "helpers" in self.fields:
+            staff |= {user.pk for user in values.get("helpers") or []}
+        return staff
+
+    def save(self, commit=True):
+        qualification = super().save(commit=commit)
+        if commit and self.removed_staff:
+            day = qualification.session.day
+            # A timesheet covers the whole day, keep it if they still work that day
+            Timesheet.objects.filter(user__in=self.removed_staff, date=day).exclude(
+                Q(user__qualifs_mon2__session__day=day)
+                | Q(user__qualifs_mon1__session__day=day)
+                | Q(user__qualifs_actor__session__day=day)
+            ).delete()
+        return qualification
 
     class Meta:
         model = Qualification

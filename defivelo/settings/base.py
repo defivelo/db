@@ -24,6 +24,7 @@ https://docs.djangoproject.com/en/1.8/ref/settings/
 """
 
 import os
+from importlib.metadata import version
 
 from django.utils.translation import gettext_lazy as _
 
@@ -270,12 +271,13 @@ AUTHENTICATION_BACKENDS = (
     # `allauth` specific authentication methods, such as login by e-mail
     "allauth.account.auth_backends.AuthenticationBackend",
 )
-ACCOUNT_AUTHENTICATION_METHOD = "email"
+ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
-ACCOUNT_EMAIL_REQUIRED = True
-ACCOUNT_USERNAME_REQUIRED = False
+ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 
+# Bust browser caches on upgrades, also for the files TinyMCE loads itself
+TINYMCE_CACHE_SUFFIX = f"?v={version('django-tinymce')}"
 TINYMCE_DEFAULT_CONFIG = {
     "theme": "silver",
     "height": 500,
@@ -288,7 +290,6 @@ TINYMCE_DEFAULT_CONFIG = {
             "link",
             "image",
             "charmap",
-            "print",
             "preview",
             "anchor",
             "searchreplace",
@@ -298,7 +299,6 @@ TINYMCE_DEFAULT_CONFIG = {
             "insertdatetime",
             "media",
             "table",
-            "paste",
             "code",
             "help",
             "wordcount",
@@ -309,7 +309,7 @@ TINYMCE_DEFAULT_CONFIG = {
             " ".join(block)
             for block in [
                 [
-                    "formatselect",
+                    "blocks",
                 ],
                 [
                     "bold",
@@ -337,8 +337,12 @@ TINYMCE_DEFAULT_CONFIG = {
         ]
     ),
     "branding": False,
+    "license_key": "gpl",
+    "cache_suffix": TINYMCE_CACHE_SUFFIX,
 }
-TINYMCE_JS_URL = os.path.join(STATIC_URL, "tinymce/tinymce.min.js")
+TINYMCE_JS_URL = (
+    os.path.join(STATIC_URL, "tinymce/tinymce.min.js") + TINYMCE_CACHE_SUFFIX
+)
 TINYMCE_JS_ROOT = os.path.join(STATIC_ROOT, "tinymce")
 TINYMCE_INCLUDE_JQUERY = False
 TINYMCE_COMPRESSOR = False
@@ -436,6 +440,9 @@ BOOTSTRAP3 = {
 }
 
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
+
+# Transitional until Django 6.0 makes https the default scheme of forms.URLField
+FORMS_URLFIELD_ASSUME_HTTPS = True
 
 #############
 # E-Mailing #

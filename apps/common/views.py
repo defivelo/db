@@ -33,10 +33,13 @@ class ExportMixin(object):
         try:
             format = getattr(base_formats, formattxt.upper())()
         except AttributeError:
+            formattxt = "csv"
             format = base_formats.CSV()
 
         try:
-            dataset = (self.get_export_class(self.request)).export(self.object_list)
+            dataset = (self.get_export_class(self.request)).export(
+                queryset=self.object_list
+            )
         except AttributeError:
             dataset = self.get_dataset()
 
